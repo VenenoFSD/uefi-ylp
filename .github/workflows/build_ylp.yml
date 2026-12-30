@@ -1,0 +1,70 @@
+name: Build UEFI for Honor YLP-W00
+
+on:
+  push:
+    branches: ["main", "ylp"]
+    paths:
+      - 'Platforms/Honor/ylpPkg/**'
+      - 'Resources/Configs/ylp.toml'
+      - 'Resources/DTBs/ylp.dts'
+      - '.github/workflows/build_ylp.yml'
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'UEFI build target'
+        required: true
+        default: 'DEBUG'
+        type: choice
+        options:
+          - DEBUG
+          - RELEASE
+
+env:
+  CI_BUILD: true
+
+jobs:
+  build-ylp:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host tools and Mu-Silicium dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler
+          bash ./setup_env.sh -p apt
+
+      - name: Compile minimal ylp.dtb
+        run: |
+          dtc -I dts -O dtb -o Resources/DTBs/ylp.dtb Resources/DTBs/ylp.dts
+          ls -lh Resources/DTBs/ylp.dtb
+
+      - name: Build Mu-ylp.img (gzip + dtb, header v4)
+        run: |
+          MODE="${{ inputs.build_mode || 'DEBUG' }}"
+          python3 ./build_uefi.py -d ylp -r "$MODE" -c
+          ls -lh Mu-ylp.img
+
+      - name: Also pack Mu-ylp-raw.img (uncompressed BootShim+FD, no appended DTB, header v4)
+        run: |
+          MODE="${{ inputs.build_mode || 'DEBUG' }}"
+          FV="Build/ylpPkg/${MODE}_CLANGPDB/FV"
+          python3 Resources/Scripts/mkbootimg.py \
+            --kernel "${FV}/SILICIUM_UEFI.fd-bootshim" \
+            --ramdisk Resources/ramdisk \
+            --header_version 4 \
+            -o Mu-ylp-raw.img
+          cp "${FV}/SILICIUM_UEFI.fd" ./SILICIUM_UEFI-ylp.fd
+          sha256sum Mu-ylp.img Mu-ylp-raw.img SILICIUM_UEFI-ylp.fd > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload YLP UEFI images
+        uses: actions/upload-artifact@v4
+        with:
+          name: uefi-ylp-images
+          path: |
+            Mu-ylp.img
+            Mu-ylp-raw.img
+            SILICIUM_UEFI-ylp.fd
+            SHA256SUMS.txt
+          compression-level: 9
