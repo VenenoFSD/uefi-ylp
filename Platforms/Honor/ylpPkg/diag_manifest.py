@@ -116,21 +116,14 @@ def main():
         cnt = sum(1 for ln in str_lines if kw in ln)
         lines.append(f"  FD strings match [{kw}]: {cnt}")
 
-    lines.append("\n=== 6. SEC.DLL SYMBOLS & SMC DISASSEMBLY AUDIT ===")
-    sec_dlls = list(Path(f"Build/ylpPkg/{mode}_CLANGPDB").rglob("Sec.dll"))
-    if not sec_dlls:
-        raise RuntimeError("Sec.dll not found")
-    sec_dll = sec_dlls[0]
-
-    nm_tool = shutil.which("llvm-nm")
-    if not nm_tool:
-        raise RuntimeError("llvm-nm not found on PATH")
-    nm_out = run_checked([nm_tool, str(sec_dll)], "llvm-nm")
-    nm_lines = nm_out.splitlines()
-    lines.append(f"  [TOOL OK] llvm-nm produced {len(nm_lines)} symbol lines")
-    for ln in nm_lines:
+    lines.append("\n=== 6. SEC SYMBOLS (FV MAP) & SEC.DLL SMC DISASSEMBLY AUDIT ===")
+    sym_map = parse_fv_map(fv_dir)
+    if not sym_map:
+        raise RuntimeError(f"No symbols parsed from FV *.map under {fv_dir}")
+    lines.append(f"  [MAP OK] Parsed {len(sym_map)} symbols from FV *.map (CLANGPDB stores PE/COFF symbols in .pdb/.map, not COFF symtab)")
+    for name, addr in sorted(sym_map.items(), key=lambda kv: kv[1]):
         if any(
-            k in ln
+            k in name
             for k in (
                 "PlatformInitialize",
                 "PlatformAssemblyInitialize",
@@ -139,9 +132,16 @@ def main():
                 "ArmSmmu",
                 "SerialPortWrite",
                 "gSecEntryArg0",
+                "SecEntry",
+                "SecCommonExceptionEntry",
             )
         ):
-            lines.append("  " + ln)
+            lines.append(f"  0x{addr:010x}  {name}")
+
+    sec_dlls = list(Path(f"Build/ylpPkg/{mode}_CLANGPDB").rglob("Sec.dll"))
+    if not sec_dlls:
+        raise RuntimeError("Sec.dll not found")
+    sec_dll = sec_dlls[0]
 
     objdump = shutil.which("llvm-objdump") or shutil.which("aarch64-linux-gnu-objdump")
     if not objdump:
@@ -153,16 +153,15 @@ def main():
     if insn_count == 0:
         raise RuntimeError(f"{Path(objdump).name} produced 0 disassembled instructions for {sec_dll}")
 
-    cur_fn = "<unknown>"
     smc_hits = []
     for ln in dis_lines:
-        if ln.endswith(":") and "<" in ln and ">" in ln:
-            cur_fn = ln.strip()
+        if not insn_re.match(ln):
+            continue
         low = ln.lower()
         if "\tsmc\t" in low or "\tsmc " in low or " smc\t" in low or " smc #" in low:
-            smc_hits.append(f"{cur_fn} :: {ln.strip()}")
+            smc_hits.append(ln.strip())
     lines.append(
-        f"  [SCAN OK] {Path(objdump).name} disassembled {insn_count} instructions in Sec.dll; SMC instruction count: {len(smc_hits)}"
+        f"  [SCAN OK] {Path(objdump).name} -d Sec.dll disassembled {insn_count} instructions; SMC instruction count: {len(smc_hits)}"
     )
     for sl in smc_hits[:20]:
         lines.append("    " + sl)
@@ -178,7 +177,6 @@ def main():
         f"  [SCAN OK] Final FD ({len(fd_bytes)} B) 4B-aligned ANY smc #imm16 count: {len(smc_raw)}"
     )
 
-    sym_map = parse_fv_map(fv_dir)
     fd_base = 0xC6900000
     bin_objdump = shutil.which("aarch64-linux-gnu-objdump")
     if not bin_objdump:
