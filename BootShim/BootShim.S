@@ -1,10 +1,14 @@
+#ifndef TEXT_OFFSET
+#define TEXT_OFFSET FD_BASE
+#endif
+
 _Head:
   adr   x1, _Payload    /* Set _Entry address */
   b     _Start          /* Jump to the real code */
 
 #if REQUIRES_KERNEL_HEADER == 1
 _StackBase:
-  .quad FD_BASE         /* Text Offset */
+  .quad TEXT_OFFSET     /* Text Offset */
 
 _StackSize:
   .quad FD_SIZE + (_Payload - _Head) /* Image Size: shim + firmware volume (UniXNU bootimg ABI) */

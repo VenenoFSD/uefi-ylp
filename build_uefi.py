@@ -180,7 +180,7 @@ def update_local_repo () -> bool:
 
     return True
 
-def compile_boot_shim (boot_shim_config: dict, fd_config: dict) -> bool:
+def compile_boot_shim (boot_shim_config: dict, fd_config: dict, device: str = "") -> bool:
     # Get FD Details
     fd_base = hex (fd_config.get ("base"))
     fd_size = hex (fd_config.get ("size"))
@@ -195,6 +195,11 @@ def compile_boot_shim (boot_shim_config: dict, fd_config: dict) -> bool:
         f"FD_BASE={fd_base}",
         f"FD_SIZE={fd_size}"
     ]
+
+    # Honor YLP-W00 Phase 1A diag: ABL computes KernelLoadAddr = KernelBaseAddr + text_offset,
+    # so ARM64 text_offset must be 0x0 while FD_BASE remains 0xC6900000 for self-relocation.
+    if device == "ylp" and os.environ.get ("YLP_STAGE1A_DIAG") == "1":
+        cmd.append ("TEXT_OFFSET=0x0")
 
     # Compile Boot Shim
     return subprocess.run (cmd, cwd=BOOT_SHIM_PATH).returncode == 0
@@ -498,7 +503,7 @@ def main ():
 
     # Compile Boot Shim
     if boot_shim_present:
-        if not compile_boot_shim (config_data.get ("boot_shim"), config_data.get ("uefi_fd")):
+        if not compile_boot_shim (config_data.get ("boot_shim"), config_data.get ("uefi_fd"), ctx.device):
             sys.exit (1)
 
     # Prepare UEFI Environment

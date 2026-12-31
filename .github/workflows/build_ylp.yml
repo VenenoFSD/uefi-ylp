@@ -16,6 +16,11 @@ on:
         required: true
         default: true
         type: boolean
+      bootshim_only:
+        description: 'Build only the 112-byte YLP diag BootShim (TEXT_OFFSET=0x0) for FD reuse'
+        required: false
+        default: false
+        type: boolean
 
 env:
   CI_BUILD: true
@@ -26,13 +31,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Build 112-byte BootShim only (YLP diag TEXT_OFFSET=0x0 + default check)
+        if: inputs.bootshim_only == true
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm binutils-aarch64-linux-gnu
+          OUT="dist-bootshim-t0"
+          rm -rf "$OUT" && mkdir -p "$OUT"
+          {
+            echo "HEAD=$(git rev-parse HEAD)"
+            echo "BOOTSHIM_ONLY=true"
+            clang --version | head -n 1
+            llvm-objcopy --version | head -n 1
+          } > "${OUT}/build_revisions.txt"
+
+          # Verify default build (without TEXT_OFFSET) preserves FD_BASE=0xc6900000
+          make -C BootShim clean || rm -f BootShim/BootShim.elf BootShim/BootShim.bin
+          make -C BootShim REQUIRES_KERNEL_HEADER=1 FD_BASE=0xc6900000 FD_SIZE=0x300000
+          cp BootShim/BootShim.bin "${OUT}/BootShim-default.bin"
+
+          # Build YLP diag BootShim via compile_boot_shim logic (TEXT_OFFSET=0x0)
+          rm -f BootShim/BootShim.elf BootShim/BootShim.bin
+          YLP_STAGE1A_DIAG=1 python3 -c "import build_uefi; cfg = build_uefi.parse_device_config('ylp'); ok = build_uefi.compile_boot_shim(cfg['boot_shim'], cfg['uefi_fd'], 'ylp'); assert ok"
+          cp BootShim/BootShim.bin "${OUT}/BootShim-t0.bin"
+          cp BootShim/BootShim.elf "${OUT}/BootShim-t0.elf"
+          llvm-objdump -d "${OUT}/BootShim-t0.elf" > "${OUT}/BootShim-t0.disasm.txt"
+          aarch64-linux-gnu-objdump -D -b binary -m aarch64 "${OUT}/BootShim-t0.bin" > "${OUT}/BootShim-t0.raw.disasm.txt"
+          (cd "$OUT" && sha256sum BootShim-t0.bin BootShim-default.bin BootShim-t0.elf BootShim-t0.disasm.txt BootShim-t0.raw.disasm.txt build_revisions.txt > SHA256SUMS.txt)
+          cat "${OUT}/SHA256SUMS.txt"
+
+      - name: Upload 112-byte BootShim artifacts
+        if: inputs.bootshim_only == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: uefi-ylp-bootshim-t0
+          path: dist-bootshim-t0/
+          compression-level: 9
+
       - name: Install host tools and Mu-Silicium dependencies
+        if: inputs.bootshim_only != true
         run: |
           sudo apt-get update
           sudo apt-get install -y device-tree-compiler binutils-aarch64-linux-gnu
           bash ./setup_env.sh -p apt
 
       - name: Record exact git commit and submodule revisions
+        if: inputs.bootshim_only != true
         run: |
           {
             echo "HEAD=$(git rev-parse HEAD)"
@@ -43,11 +88,13 @@ jobs:
           cat build_revisions.txt
 
       - name: Compile minimal ylp.dtb
+        if: inputs.bootshim_only != true
         run: |
           dtc -I dts -O dtb -o Resources/DTBs/ylp.dtb Resources/DTBs/ylp.dts
           ls -lh Resources/DTBs/ylp.dtb
 
       - name: Build YLP UEFI (Phase 1A Diag or Standard)
+        if: inputs.bootshim_only != true
         env:
           YLP_STAGE1A_DIAG: ${{ inputs.diag_mode && '1' || '0' }}
         run: |
@@ -58,7 +105,7 @@ jobs:
           ls -lh "${FV}"
 
       - name: Package Phase 1A-B1H Diag artifacts and static audit manifest
-        if: inputs.diag_mode == true
+        if: inputs.bootshim_only != true && inputs.diag_mode == true
         run: |
           set -euo pipefail
           MODE="${{ inputs.build_mode }}"
@@ -87,7 +134,7 @@ jobs:
           cat "${OUT}/SHA256SUMS.txt"
 
       - name: Upload Phase 1A-B1H Diag artifacts
-        if: inputs.diag_mode == true
+        if: inputs.bootshim_only != true && inputs.diag_mode == true
         uses: actions/upload-artifact@v4
         with:
           name: uefi-ylp-phase1a-diag-b1h
@@ -95,7 +142,7 @@ jobs:
           compression-level: 9
 
       - name: Package Standard UEFI images (non-diag)
-        if: inputs.diag_mode == false
+        if: inputs.bootshim_only != true && inputs.diag_mode == false
         run: |
           set -euo pipefail
           MODE="${{ inputs.build_mode }}"
@@ -110,7 +157,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Upload Standard YLP UEFI images
-        if: inputs.diag_mode == false
+        if: inputs.bootshim_only != true && inputs.diag_mode == false
         uses: actions/upload-artifact@v4
         with:
           name: uefi-ylp-images
