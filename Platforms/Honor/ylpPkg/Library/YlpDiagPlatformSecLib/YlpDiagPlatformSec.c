@@ -1,13 +1,16 @@
 /**
-  Honor MagicPad3 Pro 13.3 (YLP-W00 / HNYLP-Q, SM8850P) Phase 1A Diagnostic SEC Probe.
+  Honor MagicPad3 Pro 13.3 (YLP-W00 / HNYLP-Q, SM8850P) Phase 1A-B1 Diagnostic SEC Probe.
 
   Design guarantees:
   - Runs at Sec.c:104 (PlatformInitialize) BEFORE ArmSmmuDetach, SerialPortInitialize,
     ClearFrameBuffer, InitializeMemory, DecompressFirstFv, or DXE.
-  - Zero SMMU register accesses; zero DXE/UFS/rawdump accesses; zero mutable globals/BSS.
+  - Zero SMMU register accesses; zero PMIC/SoC watchdog writes; zero DXE/UFS/rawdump accesses;
+    zero mutable globals/BSS.
   - Strictly bounded framebuffer writes inside the first 8 MiB of Display_Reserved
     [0xFC800000, 0xFD000000) with 64-bit overflow checks.
-  - Controlled exit via PSCI 1.0 SYSTEM_RESET (0x84000009); never returns to SecMain.
+  - Explicit framebuffer-unavailable branch (FbBase == 0 -> immediate WFE halt).
+  - Zero active PSCI SYSTEM_RESET (no smc #0); renders checkpoints rapidly (~1s) and enters
+    explicit WFE halt loop with clear manual Fastboot recovery prompt.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -25,7 +28,6 @@ extern UINT64 EFIAPI YlpDiagReadMpidr (VOID);
 extern UINT64 EFIAPI YlpDiagReadCntVct (VOID);
 extern UINT64 EFIAPI YlpDiagReadCntFrq (VOID);
 extern VOID   EFIAPI YlpDiagDataSyncBarrier (VOID);
-extern VOID   EFIAPI YlpDiagPsciSystemReset (VOID);
 extern VOID   EFIAPI YlpDiagHaltLoop (VOID);
 
 #define YLP_DIAG_EXPECTED_FB_BASE  0xFC800000ULL
@@ -248,15 +250,19 @@ PlatformInitialize (VOID)
     FbBase = FbRegion.Address;
   }
 
+  // Explicit framebuffer-unavailable branch:
+  // Do not write to memory, wait, or trigger reset; halt cleanly in WFE.
+  if (FbBase == 0) {
+    YlpDiagHaltLoop ();
+  }
+
   // -------------------------------------------------------------------------
   // Checkpoint [2]: Entered SEC PlatformInitialize (pre-SMMU, zero DXE)
   // -------------------------------------------------------------------------
-  if (FbBase != 0) {
-    DiagFillRect (FbBase, 0, 0, 1600, 160, YLP_COLOR_CYAN);
-    DiagDrawText (FbBase, 40, 52, 8, YLP_COLOR_BLACK, "YLP 1A [2] SEC");
-    DiagFlush (FbBase);
-  }
-  DiagWaitSeconds (2);
+  DiagFillRect (FbBase, 0, 0, 1600, 160, YLP_COLOR_CYAN);
+  DiagDrawText (FbBase, 40, 52, 8, YLP_COLOR_BLACK, "YLP 1A-B1 [2] SEC");
+  DiagFlush (FbBase);
+  DiagWaitSeconds (1);
 
   // -------------------------------------------------------------------------
   // Minimal read-only system register self-check (no CNTP_* writes, no x0 deref)
@@ -299,50 +305,28 @@ PlatformInitialize (VOID)
   // -------------------------------------------------------------------------
   // Checkpoint [3]: Self-check OK + Stride/Pixel-Order Ruler
   // -------------------------------------------------------------------------
-  if (FbBase != 0) {
-    DiagFillRect (FbBase, 0, 180, 2400, 160, YLP_COLOR_LIME);
-    DiagDrawText (FbBase, 40, 194, 5, YLP_COLOR_BLACK, "YLP 1A [3] OK");
-    DiagDrawText (FbBase, 40, 248, 4, YLP_COLOR_BLACK, Line1);
-    DiagDrawText (FbBase, 40, 294, 4, YLP_COLOR_BLACK, Line2);
+  DiagFillRect (FbBase, 0, 180, 2400, 160, YLP_COLOR_LIME);
+  DiagDrawText (FbBase, 40, 194, 5, YLP_COLOR_BLACK, "YLP 1A-B1 [3] OK");
+  DiagDrawText (FbBase, 40, 248, 4, YLP_COLOR_BLACK, Line1);
+  DiagDrawText (FbBase, 40, 294, 4, YLP_COLOR_BLACK, Line2);
 
-    // 3200px Stride & Pixel-Order Ruler (8 x 400px blocks across y=360..399)
-    STATIC CONST UINT32 RulerColors[4] = {
-      YLP_COLOR_RED, YLP_COLOR_WHITE, YLP_COLOR_BLUE, YLP_COLOR_YELLOW
-    };
-    for (UINT32 blk = 0; blk < 8; blk++) {
-      DiagFillRect (FbBase, blk * 400U, 360, 400, 40, RulerColors[blk & 3U]);
-    }
-
-    // 12-second live countdown progress track (y=420..449)
-    DiagFillRect (FbBase, 40, 420, 1200, 30, YLP_COLOR_DARKGRAY);
-    DiagFlush (FbBase);
-  }
-
-  for (UINT32 sec = 0; sec < 12; sec++) {
-    DiagWaitSeconds (1);
-    if (FbBase != 0) {
-      DiagFillRect (FbBase, 40 + sec * 100U, 420, 92, 30, YLP_COLOR_WHITE);
-      DiagFlush (FbBase);
-    }
+  // 3200px Stride & Pixel-Order Ruler (8 x 400px blocks across y=360..399)
+  STATIC CONST UINT32 RulerColors[4] = {
+    YLP_COLOR_RED, YLP_COLOR_WHITE, YLP_COLOR_BLUE, YLP_COLOR_YELLOW
+  };
+  for (UINT32 blk = 0; blk < 8; blk++) {
+    DiagFillRect (FbBase, blk * 400U, 360, 400, 40, RulerColors[blk & 3U]);
   }
 
   // -------------------------------------------------------------------------
-  // Checkpoint [4]: Controlled PSCI SYSTEM_RESET back to MagicOS
+  // Checkpoint [4]: Explicit Halt State (no active PSCI reset; no WDT writes)
+  // Leaves y=520..599 reserved for YlpDiagSafeSerialPortLib exception band.
   // -------------------------------------------------------------------------
-  if (FbBase != 0) {
-    DiagFillRect (FbBase, 0, 460, 1600, 56, YLP_COLOR_MAGENTA);
-    DiagDrawText (FbBase, 40, 474, 4, YLP_COLOR_WHITE, "YLP 1A [4] PSCI RESET");
-    DiagFlush (FbBase);
-  }
-  DiagWaitSeconds (1);
+  DiagFillRect (FbBase, 0, 416, 2400, 96, YLP_COLOR_MAGENTA);
+  DiagDrawText (FbBase, 40, 428, 4, YLP_COLOR_WHITE, "YLP 1A-B1 [4] DONE - HALTED");
+  DiagDrawText (FbBase, 40, 470, 4, YLP_COLOR_WHITE, "WAIT MANUAL FASTBOOT: USB+VOLDN+PWR");
+  DiagFlush (FbBase);
 
-  YlpDiagPsciSystemReset ();
-
-  // Fallback if PSCI SMC unexpectedly returns: never return to SecMain
-  if (FbBase != 0) {
-    DiagFillRect (FbBase, 0, 520, 2400, 80, YLP_COLOR_YELLOW);
-    DiagDrawText (FbBase, 40, 544, 4, YLP_COLOR_BLACK, "PSCI RET - HOLD VOLDN+PWR");
-    DiagFlush (FbBase);
-  }
+  // Never return to SecMain; remain halted until manual recovery or HW WDT
   YlpDiagHaltLoop ();
 }

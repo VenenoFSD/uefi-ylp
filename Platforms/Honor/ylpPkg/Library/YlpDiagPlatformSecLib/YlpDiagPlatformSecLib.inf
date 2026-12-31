@@ -1,6 +1,7 @@
 ##
-#  Honor MagicPad3 Pro 13.3 (YLP-W00) Phase 1A Diagnostic PlatformSecLib
-#  Isolated SEC-only bring-up probe: no SMMU writes, no DXE, bounded FB markers, PSCI reset.
+#  Honor MagicPad3 Pro 13.3 (YLP-W00) Phase 1A-B1 Diagnostic PlatformSecLib
+#  Isolated SEC-only bring-up probe: no SMMU writes, no DXE, no WDT writes,
+#  bounded FB markers, explicit WFE halt (no active PSCI reset).
 #
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
 ##

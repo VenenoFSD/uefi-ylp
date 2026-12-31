@@ -1,5 +1,5 @@
 //
-// Honor MagicPad3 Pro 13.3 (YLP-W00) Phase 1A Diagnostic SEC Assembly Helpers
+// Honor MagicPad3 Pro 13.3 (YLP-W00) Phase 1A-B1 Diagnostic SEC Assembly Helpers
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 //
 
@@ -33,16 +33,6 @@ ASM_FUNC (YlpDiagReadCntFrq)
 ASM_FUNC (YlpDiagDataSyncBarrier)
   dsb   sy
   isb
-  ret
-
-ASM_FUNC (YlpDiagPsciSystemReset)
-  // PSCI 1.0 SYSTEM_RESET (0x84000009) via SMC
-  movz  x0, #0x0009
-  movk  x0, #0x8400, lsl #16
-  mov   x1, xzr
-  mov   x2, xzr
-  mov   x3, xzr
-  smc   #0
   ret
 
 ASM_FUNC (YlpDiagHaltLoop)
