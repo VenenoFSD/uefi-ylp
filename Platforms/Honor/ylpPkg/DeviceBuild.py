@@ -146,6 +146,9 @@ class PlatformBuilder (UefiBuilder, BuildSettingsManager):
         self.env.SetValue ("BLD_*_FD_BASE", self.env.GetValue("FD_BASE"), "Default")
         self.env.SetValue ("BLD_*_FD_SIZE", self.env.GetValue("FD_SIZE"), "Default")
         self.env.SetValue ("BLD_*_FD_BLOCKS", self.env.GetValue("FD_BLOCKS"), "Default")
+        self.env.SetValue ("BLD_*_YLP_STAGE1A_DIAG", os.environ.get("YLP_STAGE1A_DIAG", "0"), "Default")
+        if os.environ.get("YLP_STAGE1A_DIAG", "0") == "1":
+            self.env.SetValue ("BLD_*_BUILDID_STRING", "ylp-phase1a-diag", "Default")
 
         return 0
 

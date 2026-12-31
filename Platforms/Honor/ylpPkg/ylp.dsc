@@ -75,6 +75,14 @@
   #
   ConfigurationMapLib|ylpPkg/Library/ConfigurationMapLib/ConfigurationMapLib.inf
 
+!if $(YLP_STAGE1A_DIAG) == 1
+  #
+  # Phase 1A isolated SEC diagnostic overrides (zero SMMU detach, stateless safe FB exception output)
+  #
+  PlatformSecLib|ylpPkg/Library/YlpDiagPlatformSecLib/YlpDiagPlatformSecLib.inf
+  SerialPortLib|ylpPkg/Library/YlpDiagSafeSerialPortLib/YlpDiagSafeSerialPortLib.inf
+!endif
+
 !if $(ENABLE_UNIXNU) == 1
   #
   # UniXNU
