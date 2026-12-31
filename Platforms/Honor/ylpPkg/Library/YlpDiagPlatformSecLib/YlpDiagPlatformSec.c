@@ -1,5 +1,5 @@
 /**
-  Honor MagicPad3 Pro 13.3 (YLP-W00 / HNYLP-Q, SM8850P) Phase 1A-B1 Diagnostic SEC Probe.
+  Honor MagicPad3 Pro 13.3 (YLP-W00 / HNYLP-Q, SM8850P) Phase 1A-B1H Diagnostic SEC Probe.
 
   Design guarantees:
   - Runs at Sec.c:104 (PlatformInitialize) BEFORE ArmSmmuDetach, SerialPortInitialize,
@@ -9,8 +9,10 @@
   - Strictly bounded framebuffer writes inside the first 8 MiB of Display_Reserved
     [0xFC800000, 0xFD000000) with 64-bit overflow checks.
   - Explicit framebuffer-unavailable branch (FbBase == 0 -> immediate WFE halt).
-  - Zero active PSCI SYSTEM_RESET (no smc #0); renders checkpoints rapidly (~1s) and enters
-    explicit WFE halt loop with clear manual Fastboot recovery prompt.
+  - Hardware TPIDR_EL0 exception-phase guard around all framebuffer writes and cache
+    maintenance so any FB/cache fault bypasses exception redraw and halts cleanly in WFE.
+  - Zero active PSCI SYSTEM_RESET (no smc #0); renders checkpoints and enters explicit WFE
+    halt loop with manual Fastboot recovery prompt.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -27,8 +29,13 @@ extern UINT64 EFIAPI YlpDiagReadMidr (VOID);
 extern UINT64 EFIAPI YlpDiagReadMpidr (VOID);
 extern UINT64 EFIAPI YlpDiagReadCntVct (VOID);
 extern UINT64 EFIAPI YlpDiagReadCntFrq (VOID);
+extern VOID   EFIAPI YlpDiagSetExcState (IN UINT64 State);
 extern VOID   EFIAPI YlpDiagDataSyncBarrier (VOID);
 extern VOID   EFIAPI YlpDiagHaltLoop (VOID);
+
+// Must match YlpDiagSafeSerialPortLib.c (stored in hardware TPIDR_EL0, zero RAM/BSS)
+#define YLP_DIAG_STATE_IDLE        0x594C503141000001ULL
+#define YLP_DIAG_STATE_FB_ACTIVE   0x594C503141000002ULL
 
 #define YLP_DIAG_EXPECTED_FB_BASE  0xFC800000ULL
 #define YLP_DIAG_FB_MAX_BYTES      0x00800000ULL  // Hard cap: first 8 MiB of 43 MiB Display_Reserved
@@ -240,6 +247,9 @@ PlatformInitialize (VOID)
   EFI_MEMORY_REGION_DESCRIPTOR FbRegion;
   UINT64 FbBase = 0;
 
+  // Defense-in-depth: confirm TPIDR_EL0 is YLP_DIAG_STATE_IDLE (already armed in PlatformAssemblyInitialize)
+  YlpDiagSetExcState (YLP_DIAG_STATE_IDLE);
+
   // Locate and strictly validate Display_Reserved
   FbRegion.Address = 0;
   FbRegion.Length  = 0;
@@ -253,15 +263,22 @@ PlatformInitialize (VOID)
   // Explicit framebuffer-unavailable branch:
   // Do not write to memory, wait, or trigger reset; halt cleanly in WFE.
   if (FbBase == 0) {
+    YlpDiagSetExcState (YLP_DIAG_STATE_FB_ACTIVE);
     YlpDiagHaltLoop ();
   }
 
   // -------------------------------------------------------------------------
   // Checkpoint [2]: Entered SEC PlatformInitialize (pre-SMMU, zero DXE)
+  // Guard FB writes + cache maintenance with TPIDR_EL0 = FB_ACTIVE so any
+  // fault here bypasses SerialPortWrite FB redraw and halts cleanly in WFE.
   // -------------------------------------------------------------------------
+  YlpDiagSetExcState (YLP_DIAG_STATE_FB_ACTIVE);
   DiagFillRect (FbBase, 0, 0, 1600, 160, YLP_COLOR_CYAN);
-  DiagDrawText (FbBase, 40, 52, 8, YLP_COLOR_BLACK, "YLP 1A-B1 [2] SEC");
+  DiagDrawText (FbBase, 40, 52, 8, YLP_COLOR_BLACK, "YLP 1A-B1H [2] SEC");
   DiagFlush (FbBase);
+  // [2] FB write & cache flush succeeded (post dsb sy; isb): allow single-shot
+  // exception banner during non-FB register reads below.
+  YlpDiagSetExcState (YLP_DIAG_STATE_IDLE);
   DiagWaitSeconds (1);
 
   // -------------------------------------------------------------------------
@@ -303,10 +320,13 @@ PlatformInitialize (VOID)
   Line2[p] = '\0';
 
   // -------------------------------------------------------------------------
-  // Checkpoint [3]: Self-check OK + Stride/Pixel-Order Ruler
+  // Checkpoint [3] & [4]: Self-check OK + Ruler + Explicit Halt State
+  // Keep TPIDR_EL0 = FB_ACTIVE through flush and into permanent WFE halt so
+  // any fault or late async exception never re-enters FB drawing.
   // -------------------------------------------------------------------------
+  YlpDiagSetExcState (YLP_DIAG_STATE_FB_ACTIVE);
   DiagFillRect (FbBase, 0, 180, 2400, 160, YLP_COLOR_LIME);
-  DiagDrawText (FbBase, 40, 194, 5, YLP_COLOR_BLACK, "YLP 1A-B1 [3] OK");
+  DiagDrawText (FbBase, 40, 194, 5, YLP_COLOR_BLACK, "YLP 1A-B1H [3] OK");
   DiagDrawText (FbBase, 40, 248, 4, YLP_COLOR_BLACK, Line1);
   DiagDrawText (FbBase, 40, 294, 4, YLP_COLOR_BLACK, Line2);
 
@@ -318,12 +338,9 @@ PlatformInitialize (VOID)
     DiagFillRect (FbBase, blk * 400U, 360, 400, 40, RulerColors[blk & 3U]);
   }
 
-  // -------------------------------------------------------------------------
-  // Checkpoint [4]: Explicit Halt State (no active PSCI reset; no WDT writes)
   // Leaves y=520..599 reserved for YlpDiagSafeSerialPortLib exception band.
-  // -------------------------------------------------------------------------
   DiagFillRect (FbBase, 0, 416, 2400, 96, YLP_COLOR_MAGENTA);
-  DiagDrawText (FbBase, 40, 428, 4, YLP_COLOR_WHITE, "YLP 1A-B1 [4] DONE - HALTED");
+  DiagDrawText (FbBase, 40, 428, 4, YLP_COLOR_WHITE, "YLP 1A-B1H [4] DONE - HALTED");
   DiagDrawText (FbBase, 40, 470, 4, YLP_COLOR_WHITE, "WAIT MANUAL FASTBOOT: USB+VOLDN+PWR");
   DiagFlush (FbBase);
 

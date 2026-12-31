@@ -57,7 +57,7 @@ jobs:
           FV="Build/ylpPkg/${MODE}_CLANGPDB/FV"
           ls -lh "${FV}"
 
-      - name: Package Phase 1A-B1 Diag artifacts and static audit manifest
+      - name: Package Phase 1A-B1H Diag artifacts and static audit manifest
         if: inputs.diag_mode == true
         run: |
           set -euo pipefail
@@ -66,13 +66,12 @@ jobs:
           OUT="dist-phase1a-diag"
           rm -rf "$OUT" && mkdir -p "$OUT"
 
-          # Phase 1A-B1 single-candidate diagnostic boot image:
-          # Android bootimg v4, uncompressed ARM64 BootShim+FD, ramdisk_size=0, NO appended DTB
-          # (matches stock boot_b.img header structure).
+          # Phase 1A-B1H exception-hardened diagnostic boot image:
+          # Android bootimg v4, uncompressed ARM64 BootShim+FD, ramdisk_size=0, NO appended DTB.
           python3 Resources/Scripts/mkbootimg.py \
             --kernel "${FV}/SILICIUM_UEFI.fd-bootshim" \
             --header_version 4 \
-            -o "${OUT}/Mu-ylp-diag-b1-v4-raw.img"
+            -o "${OUT}/Mu-ylp-diag-b1h-v4-raw.img"
 
           cp "${FV}/SILICIUM_UEFI.fd" "${OUT}/SILICIUM_UEFI-ylp-diag.fd"
           cp "${FV}/SILICIUM_UEFI.fd-bootshim" "${OUT}/SILICIUM_UEFI-ylp-diag.fd-bootshim"
@@ -84,14 +83,14 @@ jobs:
           fi
 
           python3 Platforms/Honor/ylpPkg/diag_manifest.py "$MODE"
-          (cd "$OUT" && sha256sum Mu-ylp-diag-b1-v4-raw.img SILICIUM_UEFI-ylp-diag.fd SILICIUM_UEFI-ylp-diag.fd-bootshim ylp-diag-manifest.txt build_revisions.txt BUILD_REPORT.TXT > SHA256SUMS.txt)
+          (cd "$OUT" && sha256sum Mu-ylp-diag-b1h-v4-raw.img SILICIUM_UEFI-ylp-diag.fd SILICIUM_UEFI-ylp-diag.fd-bootshim ylp-diag-manifest.txt build_revisions.txt BUILD_REPORT.TXT > SHA256SUMS.txt)
           cat "${OUT}/SHA256SUMS.txt"
 
-      - name: Upload Phase 1A-B1 Diag artifacts
+      - name: Upload Phase 1A-B1H Diag artifacts
         if: inputs.diag_mode == true
         uses: actions/upload-artifact@v4
         with:
-          name: uefi-ylp-phase1a-diag-b1
+          name: uefi-ylp-phase1a-diag-b1h
           path: dist-phase1a-diag/
           compression-level: 9
 

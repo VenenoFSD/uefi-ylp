@@ -1,7 +1,8 @@
 ##
-#  Honor MagicPad3 Pro 13.3 (YLP-W00) Phase 1A Stateless Safe SerialPortLib
-#  Replaces FrameBufferSerialPortLib during YLP_STAGE1A_DIAG=1 so SEC exception
-#  output never dereferences an uninitialized cursor at the tail of Display_Reserved.
+#  Honor MagicPad3 Pro 13.3 (YLP-W00) Phase 1A-B1H Stateless Safe SerialPortLib
+#  Replaces FrameBufferSerialPortLib during YLP_STAGE1A_DIAG=1.
+#  Uses hardware TPIDR_EL0 re-entrancy guard (zero RAM/BSS globals) so FB/cache faults
+#  or nested exception output faults immediately terminate in WFE halt without looping.
 #
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
 ##
@@ -16,6 +17,9 @@
 
 [Sources]
   YlpDiagSafeSerialPortLib.c
+
+[Sources.AArch64]
+  AArch64/ExcHelper.S
 
 [Packages]
   ArmPkg/ArmPkg.dec
