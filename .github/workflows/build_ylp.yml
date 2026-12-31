@@ -31,13 +31,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build 112-byte BootShim only (YLP diag TEXT_OFFSET=0x0 + default check)
+      - name: Build YLP diag BootShim only (TEXT_OFFSET=0x0 + icache sync + default check)
         if: inputs.bootshim_only == true
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y clang llvm binutils-aarch64-linux-gnu python3-coloredlogs
-          OUT="dist-bootshim-t0"
+          OUT="dist-bootshim-t0-sync"
           rm -rf "$OUT" && mkdir -p "$OUT"
           {
             echo "HEAD=$(git rev-parse HEAD)"
@@ -46,27 +46,27 @@ jobs:
             llvm-objcopy --version | head -n 1
           } > "${OUT}/build_revisions.txt"
 
-          # Verify default build (without TEXT_OFFSET) preserves FD_BASE=0xc6900000
-          make -C BootShim clean || rm -f BootShim/BootShim.elf BootShim/BootShim.bin
+          # Verify default build (without TEXT_OFFSET / YLP_DIAG_ICACHE_SYNC) preserves 112B FD_BASE=0xc6900000
+          rm -f BootShim/BootShim.elf BootShim/BootShim.bin
           make -C BootShim REQUIRES_KERNEL_HEADER=1 FD_BASE=0xc6900000 FD_SIZE=0x300000
           cp BootShim/BootShim.bin "${OUT}/BootShim-default.bin"
 
-          # Build YLP diag BootShim via compile_boot_shim logic (TEXT_OFFSET=0x0)
+          # Build YLP diag BootShim via compile_boot_shim logic (TEXT_OFFSET=0x0, YLP_DIAG_ICACHE_SYNC=1)
           rm -f BootShim/BootShim.elf BootShim/BootShim.bin
           YLP_STAGE1A_DIAG=1 python3 -c "import build_uefi; cfg = build_uefi.parse_device_config('ylp'); ok = build_uefi.compile_boot_shim(cfg['boot_shim'], cfg['uefi_fd'], 'ylp'); assert ok"
-          cp BootShim/BootShim.bin "${OUT}/BootShim-t0.bin"
-          cp BootShim/BootShim.elf "${OUT}/BootShim-t0.elf"
-          llvm-objdump -d "${OUT}/BootShim-t0.elf" > "${OUT}/BootShim-t0.disasm.txt"
-          aarch64-linux-gnu-objdump -D -b binary -m aarch64 "${OUT}/BootShim-t0.bin" > "${OUT}/BootShim-t0.raw.disasm.txt"
-          (cd "$OUT" && sha256sum BootShim-t0.bin BootShim-default.bin BootShim-t0.elf BootShim-t0.disasm.txt BootShim-t0.raw.disasm.txt build_revisions.txt > SHA256SUMS.txt)
+          cp BootShim/BootShim.bin "${OUT}/BootShim-t0-sync.bin"
+          cp BootShim/BootShim.elf "${OUT}/BootShim-t0-sync.elf"
+          llvm-objdump -d "${OUT}/BootShim-t0-sync.elf" > "${OUT}/BootShim-t0-sync.disasm.txt"
+          aarch64-linux-gnu-objdump -D -b binary -m aarch64 "${OUT}/BootShim-t0-sync.bin" > "${OUT}/BootShim-t0-sync.raw.disasm.txt"
+          (cd "$OUT" && sha256sum BootShim-t0-sync.bin BootShim-default.bin BootShim-t0-sync.elf BootShim-t0-sync.disasm.txt BootShim-t0-sync.raw.disasm.txt build_revisions.txt > SHA256SUMS.txt)
           cat "${OUT}/SHA256SUMS.txt"
 
-      - name: Upload 112-byte BootShim artifacts
+      - name: Upload YLP diag BootShim artifacts
         if: inputs.bootshim_only == true
         uses: actions/upload-artifact@v4
         with:
-          name: uefi-ylp-bootshim-t0
-          path: dist-bootshim-t0/
+          name: uefi-ylp-bootshim-t0-sync
+          path: dist-bootshim-t0-sync/
           compression-level: 9
 
       - name: Install host tools and Mu-Silicium dependencies

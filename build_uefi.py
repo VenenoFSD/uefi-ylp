@@ -197,9 +197,11 @@ def compile_boot_shim (boot_shim_config: dict, fd_config: dict, device: str = ""
     ]
 
     # Honor YLP-W00 Phase 1A diag: ABL computes KernelLoadAddr = KernelBaseAddr + text_offset,
-    # so ARM64 text_offset must be 0x0 while FD_BASE remains 0xC6900000 for self-relocation.
+    # so ARM64 text_offset must be 0x0 while FD_BASE remains 0xC6900000 for self-relocation;
+    # also emit post-copy instruction sync barrier (dsb sy; ic iallu; dsb sy; isb) before br x5.
     if device == "ylp" and os.environ.get ("YLP_STAGE1A_DIAG") == "1":
         cmd.append ("TEXT_OFFSET=0x0")
+        cmd.append ("YLP_DIAG_ICACHE_SYNC=1")
 
     # Compile Boot Shim
     return subprocess.run (cmd, cwd=BOOT_SHIM_PATH).returncode == 0

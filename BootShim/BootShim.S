@@ -32,6 +32,12 @@ _CopyLoop:
   stp   x2, x3, [x5], #16
   subs  x6, x6, #16
   b.ne  _CopyLoop
+#if defined(YLP_DIAG_ICACHE_SYNC) && (YLP_DIAG_ICACHE_SYNC == 1)
+  dsb   sy
+  ic    iallu
+  dsb   sy
+  isb
+#endif
   ldr   x5, =FD_BASE
 
 _Entry:
