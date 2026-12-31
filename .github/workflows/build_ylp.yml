@@ -42,7 +42,7 @@ jobs:
           } > build_revisions.txt
           cat build_revisions.txt
 
-      - name: Compile minimal ylp.dtb (needed only for build_uefi.py non-diag packaging)
+      - name: Compile minimal ylp.dtb
         run: |
           dtc -I dts -O dtb -o Resources/DTBs/ylp.dtb Resources/DTBs/ylp.dts
           ls -lh Resources/DTBs/ylp.dtb
@@ -55,8 +55,6 @@ jobs:
           MODE="${{ inputs.build_mode }}"
           python3 ./build_uefi.py -d ylp -r "$MODE" -c
           FV="Build/ylpPkg/${MODE}_CLANGPDB/FV"
-          REPORT=$(find Build -maxdepth 3 -iname "*BUILD_REPORT*" | head -n 1 || true)
-          echo "Found BuildReport: ${REPORT:-NONE}"
           ls -lh "${FV}"
 
       - name: Package Phase 1A Diag artifacts and static audit manifest
@@ -80,62 +78,12 @@ jobs:
           cp "${FV}/SILICIUM_UEFI.fd-bootshim" "${OUT}/SILICIUM_UEFI-ylp-diag.fd-bootshim"
           cp build_revisions.txt "${OUT}/build_revisions.txt"
 
-          # Copy EDK2 BuildReport and FV/Sec metadata for independent static review
           REPORT=$(find Build -maxdepth 3 -iname "*BUILD_REPORT*" | head -n 1 || true)
           if [ -n "$REPORT" ]; then
             cp "$REPORT" "${OUT}/BUILD_REPORT.TXT"
           fi
-          SEC_EFI=$(find "Build/ylpPkg/${MODE}_CLANGPDB" -name "Sec.efi" | head -n 1 || true)
-          SEC_DLL=$(find "Build/ylpPkg/${MODE}_CLANGPDB" -name "Sec.dll" | head -n 1 || true)
 
-          # Generate structured 3-layer static verification manifest:
-          # (1) DSC compiled modules, (2) SEC linked libraries, (3) FDF packed FV modules + symbol/string audit
-          {
-            echo "=== 1. BUILD METADATA ==="
-            cat build_revisions.txt
-            echo ""
-            echo "=== 2. FDF PACKED FV SUMMARY (FVMAIN_COMPACT.Fv.txt) ==="
-            for f in "${FV}"/*.Fv.txt "${FV}"/*.map; do
-              if [ -f "$f" ]; then
-                echo "--- $(basename "$f") ---"
-                cat "$f"
-              fi
-            done
-            echo ""
-            echo "=== 3. SEC LINKED LIBRARIES (extracted from BUILD_REPORT.TXT) ==="
-            if [ -f "${OUT}/BUILD_REPORT.TXT" ]; then
-              python3 -c '
-from pathlib import Path
-txt = Path("dist-phase1a-diag/BUILD_REPORT.TXT").read_text(errors="replace")
-idx = txt.find("Module Name:          Sec")
-if idx != -1:
-    end = txt.find(">===<", idx + 100)
-    print(txt[idx:end if end != -1 else idx + 8000])
-else:
-    print("Sec section not found by exact label; searching Sec.inf")
-    i2 = txt.find("Sec.inf")
-    if i2 != -1: print(txt[max(0,i2-300):i2+6000])
-'
-            fi
-            echo ""
-            echo "=== 4. FORBIDDEN SYMBOL / STRING AUDIT ON SILICIUM_UEFI-ylp-diag.fd ==="
-            for kw in ArmSmmuDetach FrameBufferSerialPort EnvDxe SmemDxe RamManagerDxe DxeMain SimpleFb UniXNU DarwinBoot; do
-              CNT=$(strings -a "${OUT}/SILICIUM_UEFI-ylp-diag.fd" | grep -ic "$kw" || true)
-              echo "  FD strings match [$kw]: $CNT"
-            done
-            echo ""
-            echo "=== 5. EXPECTED DIAGNOSTIC STRINGS AUDIT ON SILICIUM_UEFI-ylp-diag.fd ==="
-            for kw in "YLP 1A \[2\] SEC" "YLP 1A \[3\] OK" "YLP 1A \[4\] PSCI RESET" "PSCI RET"; do
-              CNT=$(strings -a "${OUT}/SILICIUM_UEFI-ylp-diag.fd" | grep -Ec "$kw" || true)
-              echo "  FD strings match [$kw]: $CNT"
-            done
-            echo ""
-            echo "=== 6. SEC.DLL SYMBOLS CHECK (if present) ==="
-            if [ -n "$SEC_DLL" ]; then
-              llvm-nm "$SEC_DLL" 2>/dev/null | grep -E "PlatformInitialize|PlatformAssemblyInitialize|YlpDiag|ArmSmmu|SerialPortWrite" || true
-            fi
-          } > "${OUT}/ylp-diag-manifest.txt"
-
+          python3 Platforms/Honor/ylpPkg/diag_manifest.py "$MODE"
           (cd "$OUT" && sha256sum Mu-ylp-diag-v4-raw.img SILICIUM_UEFI-ylp-diag.fd SILICIUM_UEFI-ylp-diag.fd-bootshim ylp-diag-manifest.txt build_revisions.txt > SHA256SUMS.txt)
           cat "${OUT}/SHA256SUMS.txt"
 
